@@ -1,4 +1,4 @@
-name: Publicar Live Studio Pro
+name: Publicar Live Studio EPT Pro
 
 on:
   workflow_dispatch:
@@ -53,16 +53,20 @@ jobs:
         run: |
           $versao = (Get-Content LiveStudioPro-1.0.0/app/src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $instalador = Get-ChildItem LiveStudioPro-1.0.0/app/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          $programa = Get-Item "LiveStudioPro-1.0.0/app/src-tauri/target/release/Live Studio Pro.exe"
+          $programa = Get-ChildItem "LiveStudioPro-1.0.0/app/src-tauri/target/release/*.exe" |
+            Where-Object { $_.Name -notmatch 'setup|instalador|deps' } |
+            Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $programa) { throw "Executável do programa não encontrado em target/release" }
+          Write-Host "Executável gerado: $($programa.Name)"
           New-Item -ItemType Directory -Force publicar | Out-Null
-          Copy-Item $instalador.FullName publicar/LiveStudioPro-instalador.exe
-          Copy-Item $programa.FullName publicar/LiveStudioPro.exe
-          $soma = (Get-FileHash publicar/LiveStudioPro.exe -Algorithm SHA256).Hash.ToLower()
+          Copy-Item $instalador.FullName publicar/LiveStudioEPTPro-instalador.exe
+          Copy-Item $programa.FullName publicar/LiveStudioEPTPro.exe
+          $soma = (Get-FileHash publicar/LiveStudioEPTPro.exe -Algorithm SHA256).Hash.ToLower()
           $manifesto = [ordered]@{
             version = $versao
-            url = "https://github.com/ibraepitacio/Live-Studio-Pro/releases/latest/download/LiveStudioPro.exe"
+            url = "https://github.com/ibraepitacio/Live-Studio-Pro/releases/latest/download/LiveStudioEPTPro.exe"
             sha256 = $soma
-            notes = "Live Studio Pro $versao."
+            notes = "Live Studio EPT Pro $versao."
           }
           $manifesto | ConvertTo-Json | Set-Content -Encoding utf8 publicar/update.json
           "VERSAO=$versao" >> $env:GITHUB_ENV
@@ -74,10 +78,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$env:VERSAO"
-          $arquivos = @("publicar/LiveStudioPro-instalador.exe", "publicar/LiveStudioPro.exe", "publicar/update.json")
+          $arquivos = @("publicar/LiveStudioEPTPro-instalador.exe", "publicar/LiveStudioEPTPro.exe", "publicar/update.json")
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @arquivos --clobber
           } else {
-            gh release create $tag @arquivos --title "Live Studio Pro v$env:VERSAO" --notes "Live Studio Pro, versão $env:VERSAO. Atualização automática pelo update.json desta release."
+            gh release create $tag @arquivos --title "Live Studio EPT Pro v$env:VERSAO" --notes "Live Studio EPT Pro, versão $env:VERSAO. Atualização automática pelo update.json desta release."
           }
