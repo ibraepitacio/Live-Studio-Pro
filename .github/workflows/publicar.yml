@@ -1,0 +1,83 @@
+name: Publicar Live Studio Pro
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  compilar-e-publicar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descompactar o código-fonte
+        shell: pwsh
+        run: |
+          if (-not (Test-Path LiveStudioPro-1.0.0/app)) {
+            Expand-Archive -Path LiveStudioPro-1.0.0-codigo-fonte.zip -DestinationPath . -Force
+          }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: LiveStudioPro-1.0.0/app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: LiveStudioPro-1.0.0/app/src-tauri
+
+      - name: Instalar dependências e testar a interface
+        working-directory: LiveStudioPro-1.0.0/app
+        run: |
+          npm ci
+          npm test
+
+      - name: Testes do Rust
+        working-directory: LiveStudioPro-1.0.0/app/src-tauri
+        run: cargo test --lib
+
+      - name: Compilar o programa e o instalador
+        working-directory: LiveStudioPro-1.0.0/app
+        run: npx tauri build
+
+      - name: Preparar instalador, executável e manifesto de atualização
+        shell: pwsh
+        run: |
+          $versao = (Get-Content LiveStudioPro-1.0.0/app/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $instalador = Get-ChildItem LiveStudioPro-1.0.0/app/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $programa = Get-Item "LiveStudioPro-1.0.0/app/src-tauri/target/release/Live Studio Pro.exe"
+          New-Item -ItemType Directory -Force publicar | Out-Null
+          Copy-Item $instalador.FullName publicar/LiveStudioPro-instalador.exe
+          Copy-Item $programa.FullName publicar/LiveStudioPro.exe
+          $soma = (Get-FileHash publicar/LiveStudioPro.exe -Algorithm SHA256).Hash.ToLower()
+          $manifesto = [ordered]@{
+            version = $versao
+            url = "https://github.com/ibraepitacio/Live-Studio-Pro/releases/latest/download/LiveStudioPro.exe"
+            sha256 = $soma
+            notes = "Live Studio Pro $versao."
+          }
+          $manifesto | ConvertTo-Json | Set-Content -Encoding utf8 publicar/update.json
+          "VERSAO=$versao" >> $env:GITHUB_ENV
+          Get-Content publicar/update.json
+
+      - name: Publicar a release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:VERSAO"
+          $arquivos = @("publicar/LiveStudioPro-instalador.exe", "publicar/LiveStudioPro.exe", "publicar/update.json")
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @arquivos --clobber
+          } else {
+            gh release create $tag @arquivos --title "Live Studio Pro v$env:VERSAO" --notes "Live Studio Pro, versão $env:VERSAO. Atualização automática pelo update.json desta release."
+          }
